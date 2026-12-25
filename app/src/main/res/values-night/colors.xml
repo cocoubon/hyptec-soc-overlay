@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="overlay_bg">#F21E2025</color>
+    <color name="overlay_stroke">#33FFFFFF</color>
+    <color name="overlay_text">#E8EAED</color>
+</resources>
