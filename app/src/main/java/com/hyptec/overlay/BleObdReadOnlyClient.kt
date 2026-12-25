@@ -110,12 +110,12 @@ class BleObdReadOnlyClient(
         }
 
         @Deprecated("Deprecated in Android 13+")
+        @Suppress("DEPRECATION")
         override fun onCharacteristicChanged(
             g: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic
         ) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                @Suppress("DEPRECATION")
                 val bytes = characteristic.value ?: return
                 handleIncomingBytes(bytes)
             }
@@ -133,7 +133,6 @@ class BleObdReadOnlyClient(
     }
 
     private fun parseObdFrame(frame: String) {
-        // เติมตัวถอดรหัส PID/CAN Frame เฉพาะรุ่น Hyptec HT (Read-only)
         onTelemetryUpdated(null, null, _connected.value)
     }
 }
