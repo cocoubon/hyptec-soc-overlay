@@ -71,7 +71,7 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = dpToPx(124)
+            y = dpToPx(102) + 5
         }
 
         runCatching {
@@ -130,8 +130,8 @@ class OverlayService : Service() {
             background = bgDrawable
             setTextColor(textColor)
             setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(dpToPx(18), dpToPx(9), dpToPx(18), dpToPx(9))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(dpToPx(16), dpToPx(8), dpToPx(16), dpToPx(8))
             elevation = dpToPx(4).toFloat()
             text = "รอข้อมูล SOC"
         }
@@ -140,7 +140,7 @@ class OverlayService : Service() {
     private fun refreshBadge() {
         val arrival = SocCalculator.estimateArrivalSoc(currentSoc, remainingKm, whPerKm)
         badgeView.post {
-            badgeView.text = SocCalculator.formatArrivalSocOnly(arrival, bleConnected)
+            badgeView.text = SocCalculator.formatArrivalSocWithWh(arrival, whPerKm, bleConnected)
         }
     }
 
