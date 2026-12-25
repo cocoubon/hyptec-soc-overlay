@@ -10,9 +10,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.Color
+import android.content.res.Configuration
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.os.IBinder
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.TextView
@@ -40,7 +42,7 @@ class OverlayService : Service() {
                 }
                 ACTION_CLEAR_ROUTE -> {
                     remainingKm = 0.0
-                    badgeView.text = "รอเริ่มนำทาง Google Maps"
+                    badgeView.text = "รอเริ่มนำทาง"
                 }
             }
         }
@@ -51,14 +53,12 @@ class OverlayService : Service() {
         super.onCreate()
         startForeground(101, buildForegroundNotification())
 
+        val prefs = getSharedPreferences("hyptec_prefs", Context.MODE_PRIVATE)
+        currentSoc = prefs.getFloat("current_soc", 52.0f).toDouble()
+        whPerKm = prefs.getFloat("wh_per_km", 175.0f).toDouble()
+
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        badgeView = TextView(this).apply {
-            setBackgroundColor(Color.parseColor("#CC14181F"))
-            setTextColor(Color.parseColor("#34D399"))
-            textSize = 13f
-            setPadding(28, 16, 28, 16)
-            text = "รอข้อมูล SOC / เส้นทาง"
-        }
+        badgeView = createThemedBadgeView()
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -70,7 +70,7 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = 140
+            y = dpToPx(124)
         }
 
         runCatching {
@@ -100,13 +100,40 @@ class OverlayService : Service() {
             it.name?.contains("Vlink", ignoreCase = true) == true
         }
         if (targetDevice != null) bleClient.connect(targetDevice)
+
+        refreshBadge()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!overlayAdded) return
+        val textColor = ContextCompat.getColor(this, R.color.overlay_text)
+        badgeView.setBackgroundResource(R.drawable.bg_maps_overlay_pill)
+        badgeView.setTextColor(textColor)
+    }
+
+    private fun createThemedBadgeView(): TextView {
+        val textColor = ContextCompat.getColor(this, R.color.overlay_text)
+        return TextView(this).apply {
+            setBackgroundResource(R.drawable.bg_maps_overlay_pill)
+            setTextColor(textColor)
+            setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(dpToPx(18), dpToPx(9), dpToPx(18), dpToPx(9))
+            elevation = dpToPx(4).toFloat()
+            text = "รอข้อมูล SOC"
+        }
     }
 
     private fun refreshBadge() {
         val arrival = SocCalculator.estimateArrivalSoc(currentSoc, remainingKm, whPerKm)
         badgeView.post {
-            badgeView.text = SocCalculator.formatBadgeText(arrival, remainingKm, whPerKm, bleConnected)
+            badgeView.text = SocCalculator.formatArrivalSocOnly(arrival, bleConnected)
         }
+    }
+
+    private fun dpToPx(dp: Int): Int {
+        return (dp * resources.displayMetrics.density).toInt()
     }
 
     private fun buildForegroundNotification(): Notification {
