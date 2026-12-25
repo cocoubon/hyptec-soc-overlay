@@ -24,6 +24,6 @@ object SocCalculator {
     ): String {
         val src = if (bleConnected) "BLE" else "EST"
         val socRounded = (arrivalSoc * 10.0).roundToInt() / 10.0
-        return "ถึงปลายทางเหลือ ~$socRounded% · ${remainingKm} กม. · ${whPerKm.roundToInt()} Wh/km [$src]"
+        return "ถึงปลายทางเหลือ ~$socRounded% · $remainingKm กม. · ${whPerKm.roundToInt()} Wh/km [$src]"
     }
 }
