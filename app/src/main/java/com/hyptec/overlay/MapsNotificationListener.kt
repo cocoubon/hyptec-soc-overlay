@@ -15,7 +15,8 @@ class MapsNotificationListener : NotificationListenerService() {
         val combined = listOfNotNull(
             extras.getCharSequence("android.title")?.toString(),
             extras.getCharSequence("android.text")?.toString(),
-            extras.getCharSequence("android.subText")?.toString()
+            extras.getCharSequence("android.subText")?.toString(),
+            extras.getCharSequence("android.bigText")?.toString()
         ).joinToString(" ")
 
         val match = distanceRegex.find(combined) ?: return
