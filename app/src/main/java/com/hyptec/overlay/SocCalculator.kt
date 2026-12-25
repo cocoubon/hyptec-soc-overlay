@@ -16,12 +16,14 @@ object SocCalculator {
             .coerceIn(0.0, 100.0)
     }
 
-    fun formatArrivalSocOnly(
+    fun formatArrivalSocWithWh(
         arrivalSoc: Double,
+        whPerKm: Double,
         bleConnected: Boolean
     ): String {
         val socRounded = (arrivalSoc * 10.0).roundToInt() / 10.0
-        val suffix = if (bleConnected) "" else " · ประเมิน"
-        return "ถึงปลายทาง ~$socRounded%$suffix"
+        val whRounded = whPerKm.roundToInt()
+        val tag = if (bleConnected) "BLE" else "EST"
+        return "ถึงปลายทาง ~$socRounded% · $whRounded Wh/km [$tag]"
     }
 }
