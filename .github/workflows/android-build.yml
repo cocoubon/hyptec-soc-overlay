@@ -34,35 +34,29 @@ jobs:
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      - name: Setup Gradle Wrapper (8.9) if missing
+      - name: Setup Gradle Wrapper (8.9) cleanly
         run: |
           set -e
-          mkdir -p gradle/wrapper
-          printf '%s\n' \
-            'distributionBase=GRADLE_USER_HOME' \
-            'distributionPath=wrapper/dists' \
-            'distributionUrl=https\://services.gradle.org/distributions/gradle-8.9-bin.zip' \
-            'networkTimeout=10000' \
-            'validateDistributionUrl=true' \
-            'zipStoreBase=GRADLE_USER_HOME' \
-            'zipStorePath=wrapper/dists' \
-            > gradle/wrapper/gradle-wrapper.properties
-
+          NEED_WRAPPER=0
           if [ ! -f "./gradlew" ] || [ ! -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
+            NEED_WRAPPER=1
+          elif ! unzip -p ./gradle/wrapper/gradle-wrapper.jar META-INF/MANIFEST.MF 2>/dev/null | grep -q "Main-Class:"; then
+            NEED_WRAPPER=1
+          fi
+
+          if [ "$NEED_WRAPPER" -eq 1 ]; then
+            rm -rf gradle/wrapper gradlew
             curl -fsSL -o /tmp/gradle-8.9-bin.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
             unzip -q /tmp/gradle-8.9-bin.zip -d /tmp/gradle-dist
-            WRAPPER_JAR=$(find /tmp/gradle-dist -name "gradle-wrapper-*.jar" | head -n 1)
-            cp "$WRAPPER_JAR" gradle/wrapper/gradle-wrapper.jar
-
-            printf '%s\n' \
-              '#!/usr/bin/env sh' \
-              'exec java -jar "$(dirname "$0")/gradle/wrapper/gradle-wrapper.jar" "$@"' \
-              > gradlew
-            chmod +x gradlew
+            /tmp/gradle-dist/gradle-8.9/bin/gradle wrapper \
+              --gradle-version 8.9 \
+              --distribution-type bin \
+              --no-daemon
+            chmod +x ./gradlew
           fi
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+        run: ./gradlew assembleDebug --stacktrace --no-daemon
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
