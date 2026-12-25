@@ -16,14 +16,12 @@ object SocCalculator {
             .coerceIn(0.0, 100.0)
     }
 
-    fun formatBadgeText(
+    fun formatArrivalSocOnly(
         arrivalSoc: Double,
-        remainingKm: Double,
-        whPerKm: Double,
         bleConnected: Boolean
     ): String {
-        val src = if (bleConnected) "BLE" else "EST"
         val socRounded = (arrivalSoc * 10.0).roundToInt() / 10.0
-        return "ถึงปลายทางเหลือ ~$socRounded% · $remainingKm กม. · ${whPerKm.roundToInt()} Wh/km [$src]"
+        val suffix = if (bleConnected) "" else " · ประเมิน"
+        return "ถึงปลายทาง ~$socRounded%$suffix"
     }
 }
