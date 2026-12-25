@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#14181F</color>
+    <color name="overlay_bg">#F2FFFFFF</color>
+    <color name="overlay_stroke">#33000000</color>
+    <color name="overlay_text">#1F1F1F</color>
 </resources>
