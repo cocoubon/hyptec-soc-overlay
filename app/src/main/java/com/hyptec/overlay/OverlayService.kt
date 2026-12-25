@@ -1,0 +1,132 @@
+package com.hyptec.overlay
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.os.IBinder
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.TextView
+import androidx.core.app.NotificationCompat
+
+class OverlayService : Service() {
+
+    private lateinit var windowManager: WindowManager
+    private lateinit var badgeView: TextView
+    private lateinit var bleClient: BleObdReadOnlyClient
+
+    private var currentSoc = 52.0
+    private var whPerKm = 175.0
+    private var remainingKm = 0.0
+    private var bleConnected = false
+
+    private val routeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                ACTION_UPDATE_ROUTE -> {
+                    remainingKm = intent.getDoubleExtra(EXTRA_REMAINING_KM, remainingKm)
+                    refreshBadge()
+                }
+                ACTION_CLEAR_ROUTE -> {
+                    remainingKm = 0.0
+                    badgeView.text = "รอเริ่มนำทาง Google Maps"
+                }
+            }
+        }
+    }
+
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
+    override fun onCreate() {
+        super.onCreate()
+        startForeground(101, buildForegroundNotification())
+
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        badgeView = TextView(this).apply {
+            setBackgroundColor(Color.parseColor("#CC14181F"))
+            setTextColor(Color.parseColor("#34D399"))
+            textSize = 13f
+            setPadding(28, 16, 28, 16)
+            text = "รอข้อมูล SOC / เส้นทาง"
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = 140
+        }
+        windowManager.addView(badgeView, params)
+
+        registerReceiver(
+            routeReceiver,
+            IntentFilter().apply {
+                addAction(ACTION_UPDATE_ROUTE)
+                addAction(ACTION_CLEAR_ROUTE)
+            },
+            RECEIVER_NOT_EXPORTED
+        )
+
+        bleClient = BleObdReadOnlyClient(this) { soc, wh, connected ->
+            bleConnected = connected
+            if (soc != null) currentSoc = soc
+            if (wh != null && wh > 0) whPerKm = wh
+            refreshBadge()
+        }
+
+        val btManager = getSystemService(BLUETOOTH_SERVICE) as BluetoothManager
+        @SuppressLint("MissingPermission")
+        val targetDevice = btManager.adapter?.bondedDevices?.firstOrNull {
+            it.name?.contains("Vlink", ignoreCase = true) == true
+        }
+        if (targetDevice != null) bleClient.connect(targetDevice)
+    }
+
+    private fun refreshBadge() {
+        val arrival = SocCalculator.estimateArrivalSoc(currentSoc, remainingKm, whPerKm)
+        badgeView.post {
+            badgeView.text = SocCalculator.formatBadgeText(arrival, remainingKm, whPerKm, bleConnected)
+        }
+    }
+
+    private fun buildForegroundNotification(): Notification {
+        val channelId = "hyptec_overlay_channel"
+        val mgr = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        mgr.createNotificationChannel(
+            NotificationChannel(channelId, "Hyptec Overlay", NotificationManager.IMPORTANCE_LOW)
+        )
+        return NotificationCompat.Builder(this, channelId)
+            .setContentTitle("Hyptec SOC Overlay กำลังทำงาน")
+            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .build()
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(routeReceiver)
+        bleClient.disconnect()
+        if (::badgeView.isInitialized) windowManager.removeView(badgeView)
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        const val ACTION_UPDATE_ROUTE = "com.hyptec.overlay.ACTION_UPDATE_ROUTE"
+        const val ACTION_CLEAR_ROUTE = "com.hyptec.overlay.ACTION_CLEAR_ROUTE"
+        const val EXTRA_REMAINING_KM = "extra_remaining_km"
+    }
+}
