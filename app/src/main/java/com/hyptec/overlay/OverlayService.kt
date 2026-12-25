@@ -28,6 +28,7 @@ class OverlayService : Service() {
     private lateinit var layoutParams: WindowManager.LayoutParams
     private lateinit var bleClient: BleObdReadOnlyClient
     private var overlayAdded = false
+    private var bleConnectAttempted = false
 
     private var currentSoc = 52.0
     private var whPerKm = 175.0
@@ -54,9 +55,7 @@ class OverlayService : Service() {
         super.onCreate()
         startForeground(101, buildForegroundNotification())
 
-        val prefs = getSharedPreferences("hyptec_prefs", Context.MODE_PRIVATE)
-        currentSoc = prefs.getFloat("current_soc", 52.0f).toDouble()
-        whPerKm = prefs.getFloat("wh_per_km", 175.0f).toDouble()
+        reloadPrefs()
 
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         badgeView = createThemedBadgeView(currentUiContext())
@@ -96,13 +95,34 @@ class OverlayService : Service() {
             refreshBadge()
         }
 
+        connectBondedVlinkIfNeeded()
+        refreshBadge()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        reloadPrefs()
+        connectBondedVlinkIfNeeded()
+        refreshBadge()
+        return START_STICKY
+    }
+
+    private fun reloadPrefs() {
+        val prefs = getSharedPreferences("hyptec_prefs", Context.MODE_PRIVATE)
+        currentSoc = prefs.getFloat("current_soc", 52.0f).toDouble()
+        whPerKm = prefs.getFloat("wh_per_km", 175.0f).toDouble()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun connectBondedVlinkIfNeeded() {
+        if (bleConnected || bleConnectAttempted) return
         val btManager = getSystemService(BLUETOOTH_SERVICE) as BluetoothManager
         val targetDevice = btManager.adapter?.bondedDevices?.firstOrNull {
             it.name?.contains("Vlink", ignoreCase = true) == true
         }
-        if (targetDevice != null) bleClient.connect(targetDevice)
-
-        refreshBadge()
+        if (targetDevice != null) {
+            bleConnectAttempted = true
+            bleClient.connect(targetDevice)
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -163,6 +183,7 @@ class OverlayService : Service() {
     override fun onDestroy() {
         runCatching { unregisterReceiver(routeReceiver) }
         bleClient.disconnect()
+        bleConnectAttempted = false
         if (overlayAdded) {
             runCatching { windowManager.removeView(badgeView) }
             overlayAdded = false
@@ -176,5 +197,6 @@ class OverlayService : Service() {
         const val ACTION_UPDATE_ROUTE = "com.hyptec.overlay.ACTION_UPDATE_ROUTE"
         const val ACTION_CLEAR_ROUTE = "com.hyptec.overlay.ACTION_CLEAR_ROUTE"
         const val EXTRA_REMAINING_KM = "extra_remaining_km"
+        const val EXTRA_AUTO_STARTED = "extra_auto_started"
     }
 }
