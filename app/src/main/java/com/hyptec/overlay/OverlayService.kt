@@ -70,7 +70,7 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = dpToPx(20) + 1
+            y = dpToPx(102) + 5
         }
 
         runCatching {
