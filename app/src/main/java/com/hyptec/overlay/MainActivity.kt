@@ -33,6 +33,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         root.addView(Button(this).apply {
+            text = "เปิดหน้า Bluetooth (จับคู่ Vgate)"
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            }
+        })
+
+        root.addView(Button(this).apply {
             text = "เปิดสิทธิ์ Notification Access"
             setOnClickListener {
                 startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
