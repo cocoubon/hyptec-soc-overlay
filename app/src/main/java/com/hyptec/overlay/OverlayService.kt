@@ -25,6 +25,7 @@ class OverlayService : Service() {
 
     private lateinit var windowManager: WindowManager
     private lateinit var badgeView: TextView
+    private lateinit var layoutParams: WindowManager.LayoutParams
     private lateinit var bleClient: BleObdReadOnlyClient
     private var overlayAdded = false
 
@@ -58,9 +59,9 @@ class OverlayService : Service() {
         whPerKm = prefs.getFloat("wh_per_km", 175.0f).toDouble()
 
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        badgeView = createThemedBadgeView()
+        badgeView = createThemedBadgeView(currentUiContext())
 
-        val params = WindowManager.LayoutParams(
+        layoutParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -74,7 +75,7 @@ class OverlayService : Service() {
         }
 
         runCatching {
-            windowManager.addView(badgeView, params)
+            windowManager.addView(badgeView, layoutParams)
             overlayAdded = true
         }
 
@@ -107,15 +108,26 @@ class OverlayService : Service() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (!overlayAdded) return
-        val textColor = ContextCompat.getColor(this, R.color.overlay_text)
-        badgeView.setBackgroundResource(R.drawable.bg_maps_overlay_pill)
-        badgeView.setTextColor(textColor)
+        val oldText = badgeView.text
+        val themedCtx = createConfigurationContext(newConfig)
+        val newBadge = createThemedBadgeView(themedCtx).apply { text = oldText }
+        runCatching {
+            windowManager.removeView(badgeView)
+            badgeView = newBadge
+            windowManager.addView(badgeView, layoutParams)
+        }
     }
 
-    private fun createThemedBadgeView(): TextView {
-        val textColor = ContextCompat.getColor(this, R.color.overlay_text)
-        return TextView(this).apply {
-            setBackgroundResource(R.drawable.bg_maps_overlay_pill)
+    private fun currentUiContext(): Context {
+        val config = Configuration(resources.configuration)
+        return createConfigurationContext(config)
+    }
+
+    private fun createThemedBadgeView(uiContext: Context): TextView {
+        val textColor = ContextCompat.getColor(uiContext, R.color.overlay_text)
+        val bgDrawable = ContextCompat.getDrawable(uiContext, R.drawable.bg_maps_overlay_pill)
+        return TextView(uiContext).apply {
+            background = bgDrawable
             setTextColor(textColor)
             setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
