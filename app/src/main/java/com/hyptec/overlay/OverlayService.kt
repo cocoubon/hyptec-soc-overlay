@@ -17,12 +17,14 @@ import android.view.Gravity
 import android.view.WindowManager
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 
 class OverlayService : Service() {
 
     private lateinit var windowManager: WindowManager
     private lateinit var badgeView: TextView
     private lateinit var bleClient: BleObdReadOnlyClient
+    private var overlayAdded = false
 
     private var currentSoc = 52.0
     private var whPerKm = 175.0
@@ -44,7 +46,7 @@ class OverlayService : Service() {
         }
     }
 
-    @SuppressLint("UnspecifiedRegisterReceiverFlag")
+    @SuppressLint("MissingPermission")
     override fun onCreate() {
         super.onCreate()
         startForeground(101, buildForegroundNotification())
@@ -70,15 +72,20 @@ class OverlayService : Service() {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             y = 140
         }
-        windowManager.addView(badgeView, params)
 
-        registerReceiver(
+        runCatching {
+            windowManager.addView(badgeView, params)
+            overlayAdded = true
+        }
+
+        ContextCompat.registerReceiver(
+            this,
             routeReceiver,
             IntentFilter().apply {
                 addAction(ACTION_UPDATE_ROUTE)
                 addAction(ACTION_CLEAR_ROUTE)
             },
-            RECEIVER_NOT_EXPORTED
+            ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
         bleClient = BleObdReadOnlyClient(this) { soc, wh, connected ->
@@ -89,7 +96,6 @@ class OverlayService : Service() {
         }
 
         val btManager = getSystemService(BLUETOOTH_SERVICE) as BluetoothManager
-        @SuppressLint("MissingPermission")
         val targetDevice = btManager.adapter?.bondedDevices?.firstOrNull {
             it.name?.contains("Vlink", ignoreCase = true) == true
         }
@@ -116,9 +122,12 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
-        unregisterReceiver(routeReceiver)
+        runCatching { unregisterReceiver(routeReceiver) }
         bleClient.disconnect()
-        if (::badgeView.isInitialized) windowManager.removeView(badgeView)
+        if (overlayAdded) {
+            runCatching { windowManager.removeView(badgeView) }
+            overlayAdded = false
+        }
         super.onDestroy()
     }
 
