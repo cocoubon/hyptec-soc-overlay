@@ -27,6 +27,7 @@ class OverlayService : Service() {
     private lateinit var badgeView: TextView
     private lateinit var layoutParams: WindowManager.LayoutParams
     private lateinit var bleClient: BleObdReadOnlyClient
+
     private var overlayAdded = false
     private var bleConnectAttempted = false
 
@@ -34,6 +35,7 @@ class OverlayService : Service() {
     private var whPerKm = 175.0
     private var remainingKm = 0.0
     private var bleConnected = false
+    private var activeSource = TelemetrySource.MANUAL
 
     private val routeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -60,6 +62,7 @@ class OverlayService : Service() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         badgeView = createThemedBadgeView(currentUiContext())
 
+        val previousOffsetPx = dpToPx(102) + 5
         layoutParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -70,7 +73,7 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = dpToPx(102) + 5
+            y = (previousOffsetPx * 0.2f).toInt()
         }
 
         runCatching {
@@ -90,18 +93,25 @@ class OverlayService : Service() {
 
         bleClient = BleObdReadOnlyClient(this) { soc, wh, connected ->
             bleConnected = connected
+            activeSource = if (connected) TelemetrySource.OBD else TelemetrySource.MANUAL
             if (soc != null) currentSoc = soc
             if (wh != null && wh > 0) whPerKm = wh
             refreshBadge()
         }
 
-        connectBondedVlinkIfNeeded()
+        connectSelectedObdIfNeeded()
         refreshBadge()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         reloadPrefs()
-        connectBondedVlinkIfNeeded()
+        val address = intent?.getStringExtra(EXTRA_TARGET_ADDRESS)
+        if (!address.isNullOrBlank()) {
+            bleConnectAttempted = false
+            connectAddress(address)
+        } else {
+            connectSelectedObdIfNeeded()
+        }
         refreshBadge()
         return START_STICKY
     }
@@ -113,15 +123,26 @@ class OverlayService : Service() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun connectBondedVlinkIfNeeded() {
+    private fun connectSelectedObdIfNeeded() {
         if (bleConnected || bleConnectAttempted) return
-        val btManager = getSystemService(BLUETOOTH_SERVICE) as BluetoothManager
-        val targetDevice = btManager.adapter?.bondedDevices?.firstOrNull {
-            it.name?.contains("Vlink", ignoreCase = true) == true
-        }
-        if (targetDevice != null) {
+        val prefs = getSharedPreferences("hyptec_prefs", Context.MODE_PRIVATE)
+        val savedAddr = prefs.getString("selected_obd_address", null)
+        if (!savedAddr.isNullOrBlank()) {
             bleConnectAttempted = true
-            bleClient.connect(targetDevice)
+            connectAddress(savedAddr)
+        } else {
+            bleConnectAttempted = true
+            bleClient.scanAndConnect()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun connectAddress(address: String) {
+        val btManager = getSystemService(BLUETOOTH_SERVICE) as BluetoothManager
+        val device = btManager.adapter?.getRemoteDevice(address)
+        if (device != null) {
+            bleClient.disconnect()
+            bleClient.connect(device)
         }
     }
 
@@ -160,7 +181,7 @@ class OverlayService : Service() {
     private fun refreshBadge() {
         val arrival = SocCalculator.estimateArrivalSoc(currentSoc, remainingKm, whPerKm)
         badgeView.post {
-            badgeView.text = SocCalculator.formatArrivalSocWithWh(arrival, whPerKm, bleConnected)
+            badgeView.text = SocCalculator.formatArrivalSocWithWh(arrival, whPerKm, activeSource)
         }
     }
 
@@ -198,5 +219,7 @@ class OverlayService : Service() {
         const val ACTION_CLEAR_ROUTE = "com.hyptec.overlay.ACTION_CLEAR_ROUTE"
         const val EXTRA_REMAINING_KM = "extra_remaining_km"
         const val EXTRA_AUTO_STARTED = "extra_auto_started"
+        const val EXTRA_TARGET_ADDRESS = "extra_target_address"
+        const val EXTRA_TARGET_IS_BLE = "extra_target_is_ble"
     }
 }
