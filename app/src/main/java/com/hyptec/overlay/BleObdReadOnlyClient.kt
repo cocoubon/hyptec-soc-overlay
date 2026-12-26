@@ -39,14 +39,15 @@ class BleObdReadOnlyClient(
     private var currentHeader = "7DF"
     private var probeStep = 0
 
-    // ชุด Header + PID สำหรับโหมด Probe อัตโนมัติ เมื่อไม่ได้ล็อกค่า Manual
+    // ชุด Header + PID สำรอง (หลีกเลี่ยง 7E3 + 220101 ที่ตอบ 7F2211)
     private val probePairs = listOf(
         "7DF" to "015B",
-        "7E3" to "220101",
+        "7DF" to "0142",
         "7E4" to "220101",
         "7E5" to "220101",
         "7E2" to "220101",
-        "7B0" to "220101"
+        "7B0" to "220101",
+        "7E3" to "22F190"
     )
 
     private val scanCallback = object : ScanCallback() {
@@ -99,14 +100,14 @@ class BleObdReadOnlyClient(
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     connected = false
                     stopPolling()
-                    saveDiag("DISCONNECTED", "")
+                    saveDiag("DISCONNECTED", "-")
                     onUpdate(null, null, false)
                 }
             }
 
             override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
                 if (status != BluetoothGatt.GATT_SUCCESS) {
-                    saveDiag("GATT_ERR_$status", "")
+                    saveDiag("GATT_ERR_$status", "-")
                     return
                 }
                 setupCharacteristics(g)
@@ -118,7 +119,7 @@ class BleObdReadOnlyClient(
                 status: Int
             ) {
                 connected = true
-                saveDiag("NOTIFY_OK", "")
+                saveDiag("NOTIFY_OK", "-")
                 onUpdate(null, null, true)
                 initAndPoll()
             }
@@ -159,29 +160,45 @@ class BleObdReadOnlyClient(
 
     private fun handleFrame(frame: String) {
         val cleanHex = frame.replace(" ", "").uppercase()
-        saveDiag("$currentHeader:$lastCommand", cleanHex)
+        val payload = stripEcho(cleanHex, lastCommand)
 
         val manualLocked = context.getSharedPreferences("hyptec_prefs", Context.MODE_PRIVATE)
             .getBoolean("manual_override_enabled", false)
         if (manualLocked) {
+            saveDiag("LOCKED:$currentHeader:$lastCommand", payload.ifEmpty { "-" })
             onUpdate(null, null, true)
             return
         }
 
-        if (cleanHex.isEmpty() ||
-            cleanHex.contains("NODATA") ||
-            cleanHex.contains("ERROR") ||
-            cleanHex.contains("7F")
-        ) {
+        if (payload.isEmpty() || payload.contains("NODATA") || payload.contains("ERROR")) {
+            saveDiag("NO_DATA:$currentHeader:$lastCommand", payload.ifEmpty { "-" })
             onUpdate(null, null, true)
             return
         }
+
+        val nrcIndex = payload.indexOf("7F")
+        if (nrcIndex >= 0 && payload.length >= nrcIndex + 6) {
+            val sid = payload.substring(nrcIndex + 2, nrcIndex + 4)
+            val nrc = payload.substring(nrcIndex + 4, nrcIndex + 6)
+            val nrcLabel = when (nrc) {
+                "11" -> "NRC_11_NOT_SUPPORTED"
+                "12" -> "NRC_12_SUBFUNC_NOT_SUPPORTED"
+                "22" -> "NRC_22_CONDITIONS_NOT_CORRECT"
+                "31" -> "NRC_31_OUT_OF_RANGE"
+                else -> "NRC_$nrc"
+            }
+            saveDiag("$currentHeader:$lastCommand ($sid/$nrcLabel)", payload.substring(nrcIndex))
+            onUpdate(null, null, true)
+            return
+        }
+
+        saveDiag("$currentHeader:$lastCommand", payload)
 
         var parsedSoc: Double? = null
-        if (lastCommand == "015B" && cleanHex.contains("415B")) {
-            val payload = cleanHex.substringAfter("415B")
-            if (payload.length >= 2) {
-                val raw = payload.substring(0, 2).toIntOrNull(16)
+        if (lastCommand == "015B" && payload.contains("415B")) {
+            val data = payload.substringAfter("415B")
+            if (data.length >= 2) {
+                val raw = data.substring(0, 2).toIntOrNull(16)
                 if (raw != null) {
                     val pct = (raw * 100.0) / 255.0
                     if (pct in 0.0..100.0) parsedSoc = pct
@@ -190,6 +207,14 @@ class BleObdReadOnlyClient(
         }
 
         onUpdate(parsedSoc, null, true)
+    }
+
+    private fun stripEcho(hex: String, cmd: String): String {
+        val cleanCmd = cmd.trim().uppercase()
+        if (cleanCmd.isNotEmpty() && hex.startsWith(cleanCmd)) {
+            return hex.removePrefix(cleanCmd)
+        }
+        return hex
     }
 
     private fun saveDiag(status: String, raw: String) {
@@ -222,7 +247,7 @@ class BleObdReadOnlyClient(
         }
 
         if (w == null || n == null) {
-            saveDiag("NO_UART", "")
+            saveDiag("NO_UART", "-")
             return
         }
         writeChar = w
@@ -235,7 +260,7 @@ class BleObdReadOnlyClient(
             g.writeDescriptor(cccd)
         } else {
             connected = true
-            saveDiag("POLL_NO_CCCD", "")
+            saveDiag("POLL_NO_CCCD", "-")
             onUpdate(null, null, true)
             initAndPoll()
         }
@@ -257,19 +282,25 @@ class BleObdReadOnlyClient(
                 if (manualLocked) return@scheduleAtFixedRate
 
                 val customHeader = context.getSharedPreferences("hyptec_prefs", Context.MODE_PRIVATE)
-                    .getString("custom_probe_header", null)
+                    .getString("custom_probe_header", null)?.trim()?.uppercase()
                 val customPid = context.getSharedPreferences("hyptec_prefs", Context.MODE_PRIVATE)
-                    .getString("custom_probe_pid", null)
+                    .getString("custom_probe_pid", null)?.trim()?.uppercase()
 
-                val (header, pid) = if (probeStep % 4 == 0 && !customHeader.isNullOrBlank() && !customPid.isNullOrBlank()) {
-                    customHeader.trim().uppercase() to customPid.trim().uppercase()
+                val isBlockedDefault = customHeader == "7E3" && customPid == "220101"
+                val (header, pid) = if (
+                    probeStep % 4 == 0 &&
+                    !customHeader.isNullOrBlank() &&
+                    !customPid.isNullOrBlank() &&
+                    !isBlockedDefault
+                ) {
+                    customHeader to customPid
                 } else {
                     probePairs[probeStep % probePairs.size]
                 }
                 probeStep++
 
                 setHeader(header)
-                Thread.sleep(220L)
+                Thread.sleep(250L)
                 writeCmd(pid)
             }, 3L, 5L, TimeUnit.SECONDS)
         }
