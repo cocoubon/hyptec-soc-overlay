@@ -35,6 +35,7 @@ class BleObdReadOnlyClient(
     private var connected = false
 
     private val rxBuffer = StringBuilder()
+    private var lastCommand = ""
 
     private val scanCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
@@ -55,8 +56,8 @@ class BleObdReadOnlyClient(
     fun scanAndConnect() {
         if (connected || scanning) return
         val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-        val adapter: BluetoothAdapter = btManager?.adapter ?: return
-        if (!adapter.isEnabled) return
+        val adapter: BluetoothAdapter? = btManager?.adapter
+        if (adapter == null || !adapter.isEnabled) return
 
         val scanner = adapter.bluetoothLeScanner ?: return
         scanning = true
@@ -113,11 +114,52 @@ class BleObdReadOnlyClient(
                 val text = characteristic.value?.toString(StandardCharsets.UTF_8).orEmpty()
                 rxBuffer.append(text)
                 if (rxBuffer.contains(">")) {
+                    val frame = rxBuffer.toString()
+                        .replace("\r", " ")
+                        .replace("\n", " ")
+                        .replace(">", "")
+                        .trim()
                     rxBuffer.clear()
-                    onUpdate(null, null, true)
+                    handleFrame(frame)
                 }
             }
         }, BluetoothDevice.TRANSPORT_LE)
+    }
+
+    private fun handleFrame(frame: String) {
+        if (frame.isEmpty() || frame.contains("NO DATA") || frame.contains("ERROR")) {
+            onUpdate(null, null, true)
+            return
+        }
+
+        val cleanHex = frame.replace(" ", "").uppercase()
+        var parsedSoc: Double? = null
+        var parsedWh: Double? = null
+
+        // Standard OBD2 PID 015B (Hybrid battery pack remaining life / SOC)
+        if (lastCommand == "015B" && cleanHex.contains("415B")) {
+            val payload = cleanHex.substringAfter("415B")
+            if (payload.length >= 2) {
+                val raw = payload.substring(0, 2).toIntOrNull(16)
+                if (raw != null) {
+                    val pct = (raw * 100.0) / 255.0
+                    if (pct in 0.0..100.0) parsedSoc = pct
+                }
+            }
+        }
+
+        // UDS 220101 / 22F45B fallback if ECU responds with custom BMS frame
+        if (parsedSoc == null && cleanHex.contains("620101")) {
+            val payload = cleanHex.substringAfter("620101")
+            if (payload.length >= 8) {
+                val socByte = payload.substring(6, 8).toIntOrNull(16)
+                if (socByte != null && socByte in 0..100) {
+                    parsedSoc = socByte.toDouble()
+                }
+            }
+        }
+
+        onUpdate(parsedSoc, parsedWh, true)
     }
 
     @SuppressLint("MissingPermission")
@@ -161,12 +203,12 @@ class BleObdReadOnlyClient(
         stopPolling()
         pollScheduler = Executors.newSingleThreadScheduledExecutor().apply {
             execute {
-                listOf("ATZ", "ATE0", "ATL0", "ATS0", "ATSP6").forEach {
+                listOf("ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP6").forEach {
                     writeCmd(it)
                     Thread.sleep(300L)
                 }
             }
-            scheduleAtFixedRate({ writeCmd("0100") }, 2L, 5L, TimeUnit.SECONDS)
+            scheduleAtFixedRate({ writeCmd("015B") }, 2L, 6L, TimeUnit.SECONDS)
         }
     }
 
@@ -174,6 +216,7 @@ class BleObdReadOnlyClient(
     private fun writeCmd(cmd: String) {
         val g = gatt ?: return
         val w = writeChar ?: return
+        lastCommand = cmd
         w.value = "$cmd\r".toByteArray(StandardCharsets.UTF_8)
         g.writeCharacteristic(w)
     }
