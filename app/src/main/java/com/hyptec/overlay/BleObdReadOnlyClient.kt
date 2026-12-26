@@ -36,14 +36,17 @@ class BleObdReadOnlyClient(
 
     private val rxBuffer = StringBuilder()
     private var lastCommand = ""
-    private var probeIndex = 0
+    private var currentHeader = "7DF"
+    private var probeStep = 0
 
-    // ลองคำสั่งมาตรฐาน + UDS แบบเว้นรอบ เพื่อดูว่า ECU ของ Hyptec HT ตอบชุดไหน
-    private val probeCommands = listOf(
-        "015B",
-        "0142",
-        "220101",
-        "22F45B"
+    // ชุด Header + PID สำหรับโหมด Probe อัตโนมัติ เมื่อไม่ได้ล็อกค่า Manual
+    private val probePairs = listOf(
+        "7DF" to "015B",
+        "7E3" to "220101",
+        "7E4" to "220101",
+        "7E5" to "220101",
+        "7E2" to "220101",
+        "7B0" to "220101"
     )
 
     private val scanCallback = object : ScanCallback() {
@@ -140,9 +143,30 @@ class BleObdReadOnlyClient(
         }, BluetoothDevice.TRANSPORT_LE)
     }
 
+    fun sendCustomProbe(header: String, pid: String) {
+        val cleanHeader = header.trim().uppercase()
+        val cleanPid = pid.trim().uppercase()
+        if (!connected || gatt == null || writeChar == null) {
+            saveDiag("PROBE_QUEUED:$cleanHeader/$cleanPid", "NOT_CONNECTED")
+            return
+        }
+        Executors.newSingleThreadExecutor().execute {
+            setHeader(cleanHeader)
+            Thread.sleep(250L)
+            writeCmd(cleanPid)
+        }
+    }
+
     private fun handleFrame(frame: String) {
         val cleanHex = frame.replace(" ", "").uppercase()
-        saveDiag(lastCommand, cleanHex)
+        saveDiag("$currentHeader:$lastCommand", cleanHex)
+
+        val manualLocked = context.getSharedPreferences("hyptec_prefs", Context.MODE_PRIVATE)
+            .getBoolean("manual_override_enabled", false)
+        if (manualLocked) {
+            onUpdate(null, null, true)
+            return
+        }
 
         if (cleanHex.isEmpty() ||
             cleanHex.contains("NODATA") ||
@@ -154,8 +178,6 @@ class BleObdReadOnlyClient(
         }
 
         var parsedSoc: Double? = null
-        val parsedWh: Double? = null
-
         if (lastCommand == "015B" && cleanHex.contains("415B")) {
             val payload = cleanHex.substringAfter("415B")
             if (payload.length >= 2) {
@@ -167,14 +189,13 @@ class BleObdReadOnlyClient(
             }
         }
 
-        // ไม่เดาไบต์จาก 620101 จนกว่าจะยืนยันตำแหน่ง SOC ของ Hyptec HT ได้จริง
-        onUpdate(parsedSoc, parsedWh, true)
+        onUpdate(parsedSoc, null, true)
     }
 
-    private fun saveDiag(cmd: String, raw: String) {
+    private fun saveDiag(status: String, raw: String) {
         context.getSharedPreferences("hyptec_prefs", Context.MODE_PRIVATE)
             .edit()
-            .putString("last_obd_status", cmd)
+            .putString("last_obd_status", status)
             .putString("last_obd_raw", raw.take(160))
             .apply()
     }
@@ -222,7 +243,7 @@ class BleObdReadOnlyClient(
 
     private fun initAndPoll() {
         stopPolling()
-        probeIndex = 0
+        probeStep = 0
         pollScheduler = Executors.newSingleThreadScheduledExecutor().apply {
             execute {
                 listOf("ATZ", "ATE0", "ATL0", "ATS0", "ATSP6").forEach {
@@ -231,18 +252,39 @@ class BleObdReadOnlyClient(
                 }
             }
             scheduleAtFixedRate({
-                val cmd = probeCommands[probeIndex % probeCommands.size]
-                probeIndex++
-                writeCmd(cmd)
+                val manualLocked = context.getSharedPreferences("hyptec_prefs", Context.MODE_PRIVATE)
+                    .getBoolean("manual_override_enabled", false)
+                if (manualLocked) return@scheduleAtFixedRate
+
+                val customHeader = context.getSharedPreferences("hyptec_prefs", Context.MODE_PRIVATE)
+                    .getString("custom_probe_header", null)
+                val customPid = context.getSharedPreferences("hyptec_prefs", Context.MODE_PRIVATE)
+                    .getString("custom_probe_pid", null)
+
+                val (header, pid) = if (probeStep % 4 == 0 && !customHeader.isNullOrBlank() && !customPid.isNullOrBlank()) {
+                    customHeader.trim().uppercase() to customPid.trim().uppercase()
+                } else {
+                    probePairs[probeStep % probePairs.size]
+                }
+                probeStep++
+
+                setHeader(header)
+                Thread.sleep(220L)
+                writeCmd(pid)
             }, 3L, 5L, TimeUnit.SECONDS)
         }
+    }
+
+    private fun setHeader(header: String) {
+        currentHeader = header
+        writeCmd("ATSH$header")
     }
 
     @SuppressLint("MissingPermission")
     private fun writeCmd(cmd: String) {
         val g = gatt ?: return
         val w = writeChar ?: return
-        lastCommand = cmd
+        if (!cmd.startsWith("AT")) lastCommand = cmd
         w.value = "$cmd\r".toByteArray(StandardCharsets.UTF_8)
         g.writeCharacteristic(w)
     }
