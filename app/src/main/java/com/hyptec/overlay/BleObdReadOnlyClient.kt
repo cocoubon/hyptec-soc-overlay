@@ -38,12 +38,12 @@ class BleObdReadOnlyClient(
     private var lastCommand = ""
     private var probeIndex = 0
 
+    // ลองคำสั่งมาตรฐาน + UDS แบบเว้นรอบ เพื่อดูว่า ECU ของ Hyptec HT ตอบชุดไหน
     private val probeCommands = listOf(
         "015B",
+        "0142",
         "220101",
-        "22F45B",
-        "220102",
-        "015E"
+        "22F45B"
     )
 
     private val scanCallback = object : ScanCallback() {
@@ -96,12 +96,16 @@ class BleObdReadOnlyClient(
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     connected = false
                     stopPolling()
+                    saveDiag("DISCONNECTED", "")
                     onUpdate(null, null, false)
                 }
             }
 
             override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-                if (status != BluetoothGatt.GATT_SUCCESS) return
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    saveDiag("GATT_ERR_$status", "")
+                    return
+                }
                 setupCharacteristics(g)
             }
 
@@ -111,6 +115,7 @@ class BleObdReadOnlyClient(
                 status: Int
             ) {
                 connected = true
+                saveDiag("NOTIFY_OK", "")
                 onUpdate(null, null, true)
                 initAndPoll()
             }
@@ -137,15 +142,19 @@ class BleObdReadOnlyClient(
 
     private fun handleFrame(frame: String) {
         val cleanHex = frame.replace(" ", "").uppercase()
-        saveLastFrame(lastCommand, cleanHex)
+        saveDiag(lastCommand, cleanHex)
 
-        if (cleanHex.isEmpty() || cleanHex.contains("NODATA") || cleanHex.contains("ERROR") || cleanHex.contains("7F")) {
+        if (cleanHex.isEmpty() ||
+            cleanHex.contains("NODATA") ||
+            cleanHex.contains("ERROR") ||
+            cleanHex.contains("7F")
+        ) {
             onUpdate(null, null, true)
             return
         }
 
         var parsedSoc: Double? = null
-        var parsedWh: Double? = null
+        val parsedWh: Double? = null
 
         if (lastCommand == "015B" && cleanHex.contains("415B")) {
             val payload = cleanHex.substringAfter("415B")
@@ -158,24 +167,15 @@ class BleObdReadOnlyClient(
             }
         }
 
-        if (parsedSoc == null && cleanHex.contains("620101")) {
-            val payload = cleanHex.substringAfter("620101")
-            if (payload.length >= 8) {
-                val socByte = payload.substring(6, 8).toIntOrNull(16)
-                if (socByte != null && socByte in 0..100) {
-                    parsedSoc = socByte.toDouble()
-                }
-            }
-        }
-
+        // ไม่เดาไบต์จาก 620101 จนกว่าจะยืนยันตำแหน่ง SOC ของ Hyptec HT ได้จริง
         onUpdate(parsedSoc, parsedWh, true)
     }
 
-    private fun saveLastFrame(cmd: String, hex: String) {
+    private fun saveDiag(cmd: String, raw: String) {
         context.getSharedPreferences("hyptec_prefs", Context.MODE_PRIVATE)
             .edit()
-            .putString("last_obd_cmd", cmd)
-            .putString("last_obd_frame", hex.take(120))
+            .putString("last_obd_status", cmd)
+            .putString("last_obd_raw", raw.take(160))
             .apply()
     }
 
@@ -200,7 +200,10 @@ class BleObdReadOnlyClient(
             }
         }
 
-        if (w == null || n == null) return
+        if (w == null || n == null) {
+            saveDiag("NO_UART", "")
+            return
+        }
         writeChar = w
         notifyChar = n
 
@@ -211,6 +214,7 @@ class BleObdReadOnlyClient(
             g.writeDescriptor(cccd)
         } else {
             connected = true
+            saveDiag("POLL_NO_CCCD", "")
             onUpdate(null, null, true)
             initAndPoll()
         }
@@ -221,16 +225,16 @@ class BleObdReadOnlyClient(
         probeIndex = 0
         pollScheduler = Executors.newSingleThreadScheduledExecutor().apply {
             execute {
-                listOf("ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP6").forEach {
+                listOf("ATZ", "ATE0", "ATL0", "ATS0", "ATSP6").forEach {
                     writeCmd(it)
-                    Thread.sleep(300L)
+                    Thread.sleep(350L)
                 }
             }
             scheduleAtFixedRate({
                 val cmd = probeCommands[probeIndex % probeCommands.size]
                 probeIndex++
                 writeCmd(cmd)
-            }, 2L, 4L, TimeUnit.SECONDS)
+            }, 3L, 5L, TimeUnit.SECONDS)
         }
     }
 
