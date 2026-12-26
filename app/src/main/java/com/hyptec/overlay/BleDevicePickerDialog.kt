@@ -42,7 +42,6 @@ object BleDevicePickerDialog {
         val labels = mutableListOf<String>()
         val seenAddresses = mutableSetOf<String>()
 
-        // รวมอุปกรณ์ที่ Pair ไว้ในเครื่อง (เช่น Android-Vlink) เป็นตัวเลือกสำรอง
         adapter.bondedDevices?.forEach { bonded ->
             val addr = bonded.address.orEmpty()
             if (addr.isNotEmpty() && seenAddresses.add("CL:$addr")) {
