@@ -28,8 +28,8 @@ object BleDevicePickerDialog {
         onSelected: (DiscoveredDevice) -> Unit
     ) {
         val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-        val adapter: BluetoothAdapter? = btManager?.adapter
-        if (adapter == null || !adapter.isEnabled) {
+        val btAdapter: BluetoothAdapter? = btManager?.adapter
+        if (btAdapter == null || !btAdapter.isEnabled) {
             AlertDialog.Builder(context)
                 .setTitle("Bluetooth ปิดอยู่")
                 .setMessage("กรุณาเปิด Bluetooth บนเครื่องก่อนสแกนหา OBD")
@@ -42,7 +42,7 @@ object BleDevicePickerDialog {
         val labels = mutableListOf<String>()
         val seenAddresses = mutableSetOf<String>()
 
-        adapter.bondedDevices?.forEach { bonded ->
+        btAdapter.bondedDevices?.forEach { bonded ->
             val addr = bonded.address.orEmpty()
             if (addr.isNotEmpty() && seenAddresses.add("CL:$addr")) {
                 val name = bonded.name ?: "Unknown Classic"
@@ -63,7 +63,7 @@ object BleDevicePickerDialog {
             .setNegativeButton("ปิด", null)
             .create()
 
-        val scanner = adapter.bluetoothLeScanner
+        val scanner = btAdapter.bluetoothLeScanner
         val handler = Handler(Looper.getMainLooper())
 
         val scanCallback = object : ScanCallback() {
