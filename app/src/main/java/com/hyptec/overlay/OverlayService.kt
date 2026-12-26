@@ -180,8 +180,13 @@ class OverlayService : Service() {
 
     private fun refreshBadge() {
         val arrival = SocCalculator.estimateArrivalSoc(currentSoc, remainingKm, whPerKm)
+        val sourceTag = when (activeSource) {
+            TelemetrySource.OBD -> "[BLE]"
+            TelemetrySource.CLOUD_RELAY -> "[CLOUD]"
+            TelemetrySource.MANUAL -> "[MANUAL]"
+        }
         badgeView.post {
-            badgeView.text = SocCalculator.formatArrivalSocWithWh(arrival, whPerKm, activeSource)
+            badgeView.text = SocCalculator.formatArrivalSocWithWh(arrival, whPerKm, bleConnected) + " $sourceTag"
         }
     }
 
