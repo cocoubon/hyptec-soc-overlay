@@ -36,6 +36,15 @@ class BleObdReadOnlyClient(
 
     private val rxBuffer = StringBuilder()
     private var lastCommand = ""
+    private var probeIndex = 0
+
+    private val probeCommands = listOf(
+        "015B",
+        "220101",
+        "22F45B",
+        "220102",
+        "015E"
+    )
 
     private val scanCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
@@ -127,16 +136,17 @@ class BleObdReadOnlyClient(
     }
 
     private fun handleFrame(frame: String) {
-        if (frame.isEmpty() || frame.contains("NO DATA") || frame.contains("ERROR")) {
+        val cleanHex = frame.replace(" ", "").uppercase()
+        saveLastFrame(lastCommand, cleanHex)
+
+        if (cleanHex.isEmpty() || cleanHex.contains("NODATA") || cleanHex.contains("ERROR") || cleanHex.contains("7F")) {
             onUpdate(null, null, true)
             return
         }
 
-        val cleanHex = frame.replace(" ", "").uppercase()
         var parsedSoc: Double? = null
         var parsedWh: Double? = null
 
-        // Standard OBD2 PID 015B (Hybrid battery pack remaining life / SOC)
         if (lastCommand == "015B" && cleanHex.contains("415B")) {
             val payload = cleanHex.substringAfter("415B")
             if (payload.length >= 2) {
@@ -148,7 +158,6 @@ class BleObdReadOnlyClient(
             }
         }
 
-        // UDS 220101 / 22F45B fallback if ECU responds with custom BMS frame
         if (parsedSoc == null && cleanHex.contains("620101")) {
             val payload = cleanHex.substringAfter("620101")
             if (payload.length >= 8) {
@@ -160,6 +169,14 @@ class BleObdReadOnlyClient(
         }
 
         onUpdate(parsedSoc, parsedWh, true)
+    }
+
+    private fun saveLastFrame(cmd: String, hex: String) {
+        context.getSharedPreferences("hyptec_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("last_obd_cmd", cmd)
+            .putString("last_obd_frame", hex.take(120))
+            .apply()
     }
 
     @SuppressLint("MissingPermission")
@@ -201,6 +218,7 @@ class BleObdReadOnlyClient(
 
     private fun initAndPoll() {
         stopPolling()
+        probeIndex = 0
         pollScheduler = Executors.newSingleThreadScheduledExecutor().apply {
             execute {
                 listOf("ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP6").forEach {
@@ -208,7 +226,11 @@ class BleObdReadOnlyClient(
                     Thread.sleep(300L)
                 }
             }
-            scheduleAtFixedRate({ writeCmd("015B") }, 2L, 6L, TimeUnit.SECONDS)
+            scheduleAtFixedRate({
+                val cmd = probeCommands[probeIndex % probeCommands.size]
+                probeIndex++
+                writeCmd(cmd)
+            }, 2L, 4L, TimeUnit.SECONDS)
         }
     }
 
