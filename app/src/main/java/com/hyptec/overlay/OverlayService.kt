@@ -35,7 +35,7 @@ class OverlayService : Service() {
     private var whPerKm = 175.0
     private var remainingKm = 0.0
     private var bleConnected = false
-    private var activeSource = TelemetrySource.MANUAL
+    private var activeSource: TelemetrySource = TelemetrySource.MANUAL
 
     private val routeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
