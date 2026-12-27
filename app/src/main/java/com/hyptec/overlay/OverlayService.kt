@@ -32,10 +32,11 @@ class OverlayService : Service() {
     private var overlayAdded = false
     private var bleConnectAttempted = false
 
-    private var currentSoc = 52.0
-    private var whPerKm = 145.0
+    private var currentSoc = 57.9
+    private var whPerKm = 173.0
     private var remainingKm = 0.0
     private var bleConnected = false
+    private var cloudActive = false
     private var manualOverrideEnabled = false
     private var activeSource: TelemetrySource = TelemetrySource.MANUAL
 
@@ -48,7 +49,25 @@ class OverlayService : Service() {
                 }
                 ACTION_CLEAR_ROUTE -> {
                     remainingKm = 0.0
-                    badgeView.text = "SOC ${formatSoc(currentSoc)}% · รอเริ่มนำทาง"
+                    refreshBadge()
+                }
+                ACTION_UPDATE_CLOUD_TELEMETRY -> {
+                    val soc = intent.getDoubleExtra(EXTRA_CLOUD_SOC, -1.0)
+                    val wh = intent.getDoubleExtra(EXTRA_CLOUD_WH_PER_KM, -1.0)
+                    val editor = getSharedPreferences("hyptec_prefs", Context.MODE_PRIVATE).edit()
+                    if (soc in 0.0..100.0) {
+                        currentSoc = soc
+                        cloudActive = true
+                        editor.putFloat("current_soc", soc.toFloat())
+                    }
+                    // ถ้า Cloud ไม่ส่ง Wh/km มา (เช่นขึ้น --) ให้ใช้ค่าที่ผู้ใช้ตั้งไว้ในแอปแทน
+                    if (wh in 30.0..800.0 && !manualOverrideEnabled) {
+                        whPerKm = wh
+                        editor.putFloat("wh_per_km", wh.toFloat())
+                    }
+                    editor.putBoolean("cloud_active", cloudActive).apply()
+                    activeSource = TelemetrySource.CLOUD_RELAY
+                    refreshBadge()
                 }
             }
         }
@@ -88,6 +107,7 @@ class OverlayService : Service() {
             IntentFilter().apply {
                 addAction(ACTION_UPDATE_ROUTE)
                 addAction(ACTION_CLEAR_ROUTE)
+                addAction(ACTION_UPDATE_CLOUD_TELEMETRY)
             },
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
@@ -95,6 +115,12 @@ class OverlayService : Service() {
         bleClient = BleObdReadOnlyClient(this) { soc, wh, connected ->
             bleConnected = connected
             reloadPrefs()
+            if (cloudActive) {
+                activeSource = TelemetrySource.CLOUD_RELAY
+                refreshBadge()
+                return@BleObdReadOnlyClient
+            }
+
             activeSource = when {
                 manualOverrideEnabled -> TelemetrySource.MANUAL
                 connected -> TelemetrySource.OBD
@@ -119,7 +145,9 @@ class OverlayService : Service() {
             refreshBadge()
         }
 
-        connectSelectedObdIfNeeded()
+        if (!cloudActive) {
+            connectSelectedObdIfNeeded()
+        }
         refreshBadge()
     }
 
@@ -129,8 +157,9 @@ class OverlayService : Service() {
         val address = intent?.getStringExtra(EXTRA_TARGET_ADDRESS)
         if (!address.isNullOrBlank()) {
             bleConnectAttempted = false
+            cloudActive = false
             connectAddress(address)
-        } else {
+        } else if (!cloudActive) {
             connectSelectedObdIfNeeded()
         }
 
@@ -146,10 +175,12 @@ class OverlayService : Service() {
 
     private fun reloadPrefs() {
         val prefs = getSharedPreferences("hyptec_prefs", Context.MODE_PRIVATE)
-        currentSoc = prefs.getFloat("current_soc", 52.0f).toDouble()
-        whPerKm = prefs.getFloat("wh_per_km", 145.0f).toDouble()
+        currentSoc = prefs.getFloat("current_soc", 57.9f).toDouble()
+        whPerKm = prefs.getFloat("wh_per_km", 173.0f).toDouble()
         manualOverrideEnabled = prefs.getBoolean("manual_override_enabled", false)
+        cloudActive = prefs.getBoolean("cloud_active", false)
         activeSource = when {
+            cloudActive -> TelemetrySource.CLOUD_RELAY
             manualOverrideEnabled -> TelemetrySource.MANUAL
             bleConnected -> TelemetrySource.OBD
             else -> TelemetrySource.MANUAL
@@ -215,10 +246,10 @@ class OverlayService : Service() {
     private fun refreshBadge() {
         val arrival = SocCalculator.estimateArrivalSoc(currentSoc, remainingKm, whPerKm)
         val sourceTag = when {
+            activeSource == TelemetrySource.CLOUD_RELAY -> "[CLOUD]"
             manualOverrideEnabled && bleConnected -> "[MANUAL/BLE]"
             manualOverrideEnabled -> "[MANUAL]"
             activeSource == TelemetrySource.OBD -> "[BLE]"
-            activeSource == TelemetrySource.CLOUD_RELAY -> "[CLOUD]"
             else -> "[MANUAL]"
         }
         val whInt = whPerKm.toInt()
@@ -268,11 +299,14 @@ class OverlayService : Service() {
     companion object {
         const val ACTION_UPDATE_ROUTE = "com.hyptec.overlay.ACTION_UPDATE_ROUTE"
         const val ACTION_CLEAR_ROUTE = "com.hyptec.overlay.ACTION_CLEAR_ROUTE"
+        const val ACTION_UPDATE_CLOUD_TELEMETRY = "com.hyptec.overlay.ACTION_UPDATE_CLOUD_TELEMETRY"
         const val EXTRA_REMAINING_KM = "extra_remaining_km"
         const val EXTRA_AUTO_STARTED = "extra_auto_started"
         const val EXTRA_TARGET_ADDRESS = "extra_target_address"
         const val EXTRA_TARGET_IS_BLE = "extra_target_is_ble"
         const val EXTRA_PROBE_HEADER = "extra_probe_header"
         const val EXTRA_PROBE_PID = "extra_probe_pid"
+        const val EXTRA_CLOUD_SOC = "extra_cloud_soc"
+        const val EXTRA_CLOUD_WH_PER_KM = "extra_cloud_wh_per_km"
     }
 }
