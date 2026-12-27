@@ -18,6 +18,7 @@ import android.widget.EditText
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import com.hyptec.overlay.R
 
 class MainActivity : AppCompatActivity() {
 
@@ -116,7 +117,6 @@ class MainActivity : AppCompatActivity() {
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
 
-            // ไม่เปิดเผย/ดึง token ดิบผ่าน JS bridge เพื่อลดความเสี่ยงการรั่วไหล
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
@@ -137,7 +137,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            // ปรับ URL ให้ตรงกับพอร์ทัลล็อกอินทางการของภูมิภาคที่ใช้งาน
             loadUrl("https://mygac.com/")
         }
 
