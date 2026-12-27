@@ -9,7 +9,9 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -334,6 +336,7 @@ class MainActivity : AppCompatActivity() {
             )
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.databaseEnabled = true
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
 
@@ -360,7 +363,34 @@ class MainActivity : AppCompatActivity() {
                         loginDialog?.dismiss()
                     }
                 }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?
+                ) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame == true) {
+                        val code = error?.errorCode ?: -1
+                        val desc = error?.description?.toString().orEmpty()
+                        tvDiagStatus?.text = "WebView error ($code): $desc · ใช้ JSON/Token หรือ MANUAL แทน"
+                        loginDialog?.dismiss()
+                    }
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    errorResponse: WebResourceResponse?
+                ) {
+                    super.onReceivedHttpError(view, request, errorResponse)
+                    if (request?.isForMainFrame == true) {
+                        val status = errorResponse?.statusCode ?: 0
+                        tvDiagStatus?.text = "WebView HTTP $status · ใช้ JSON/Token หรือ MANUAL แทน"
+                    }
+                }
             }
+            clearCache(false)
             loadUrl("https://mygac.com/")
         }
 
